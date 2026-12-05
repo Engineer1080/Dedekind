@@ -727,7 +727,8 @@ class Parser:
                 if isinstance(node, Call):
                     node.modifiers.append(modifier)
                 else:
-                    node = Call(Identifier(modifier), [node], [], [modifier])
+                    modifiers = [] if modifier in ("gpu", "cpu") else [modifier]
+                    node = Call(Identifier(modifier), [node], [], modifiers)
 
             elif self.peek().type == 'LBRACKET':
                 self.consume('LBRACKET')

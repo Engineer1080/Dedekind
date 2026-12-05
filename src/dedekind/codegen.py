@@ -571,13 +571,13 @@ class CodeGenerator:
             else:
                 call_str = f"{func_name}({all_args_str})"
         
-        modifiers = getattr(node, 'modifiers', None) or []
-        if 'gpu' in modifiers:
-            call_str = f"_to_gpu({call_str})"
-        if 'cpu' in modifiers:
-            call_str = f"_to_cpu({call_str})"
-        if 'fast' in modifiers:
-            call_str = f"compile_model({call_str})"
+        for modifier in node.modifiers:
+            if modifier == 'gpu':
+                call_str = f"_to_gpu({call_str})"
+            elif modifier == 'cpu':
+                call_str = f"_to_cpu({call_str})"
+            elif modifier == 'fast':
+                call_str = f"compile_model({call_str})"
         return call_str
 
     def visit_MemberAccess(self, node: MemberAccess):

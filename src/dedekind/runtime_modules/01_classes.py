@@ -603,6 +603,8 @@ class DedekindSequential(nn.Module):
         self.raw_layers = layers_data
         self.built_layers = nn.ModuleList()
         self.initialized = False
+        # A device move can happen before the model has parameters.
+        self.register_buffer("_device_anchor", torch.empty(0), persistent=False)
 
     def __len__(self):
         return len(self.built_layers) if self.initialized else len(self.raw_layers)
@@ -623,6 +625,9 @@ class DedekindSequential(nn.Module):
         if input_data.dim() == 1:
             input_data = input_data.unsqueeze(0)
             
+        device = self._device_anchor.device
+        if device.type == "cpu":
+            device = input_data.device
         current_size = input_data.shape[-1]
         for layer_item in self.raw_layers:
             if callable(layer_item) and not isinstance(layer_item, nn.Module):
@@ -630,13 +635,14 @@ class DedekindSequential(nn.Module):
             else:
                 built_layer = layer_item
             
-            self.built_layers.append(built_layer.to(input_data.device))
+            self.built_layers.append(built_layer.to(device))
             if hasattr(built_layer, 'linear'):
                 current_size = built_layer.linear.out_features
             elif isinstance(built_layer, nn.Linear):
                 current_size = built_layer.out_features
             elif hasattr(built_layer, 'out_features'):
                 current_size = built_layer.out_features
+        self._device_anchor = self._device_anchor.to(device)
         self.initialized = True
 
     def _recursive_to_tensor(self, data):
@@ -672,8 +678,7 @@ class DedekindSequential(nn.Module):
         if not self.initialized:
             self._build(x)
         params = list(self.parameters())
-        if params:
-            x = x.to(params[0].device)
+        x = x.to(params[0].device if params else self._device_anchor.device)
             
         for layer in self.built_layers:
             x = layer(x)
@@ -791,11 +796,31 @@ def _to_sparse(data):
         return tensor.to_sparse()
     return tensor
 
+_reported_gpu_devices = set()
+
+
 def _to_gpu(data):
-    data = _to_tensor(data)
+    xpu = getattr(torch, "xpu", None)
     if torch.cuda.is_available():
-        return data.to('cuda')
-    return data
+        accelerator, device_type = torch.cuda, "cuda"
+        backend = "ROCm" if torch.version.hip else "CUDA"
+    elif xpu is not None and xpu.is_available():
+        accelerator, device_type, backend = xpu, "xpu", "XPU"
+    else:
+        raise RuntimeError(
+            ".gpu() requires a GPU, but PyTorch found no available CUDA, ROCm, or XPU device. "
+            "Use a PyTorch build that supports your GPU, or use .cpu() to run on the CPU."
+        )
+
+    device = torch.device(device_type, accelerator.current_device())
+    moved = _to_tensor(data).to(device)
+    if device not in _reported_gpu_devices:
+        import sys
+
+        name = accelerator.get_device_name(device)
+        print(f"Dedekind: .gpu() placed data on {backend} {device} ({name}).", file=sys.stderr)
+        _reported_gpu_devices.add(device)
+    return moved
 
 def _to_cpu(data):
     data = _to_tensor(data)

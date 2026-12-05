@@ -53,6 +53,13 @@ with a fixed teacher. Both losses accept `dim` (default `-1`) and
 BF16 logits in FP32 and retain that precision in the loss. Use
 `log_softmax(logits)` when you need log probabilities.
 
+`.gpu()` uses the GPU backend available to PyTorch on the machine running the
+program. It reports the selected backend and device name on standard error.
+If CUDA, ROCm, and Intel XPU are unavailable, `.gpu()` raises a runtime error.
+Call `.gpu()` on inputs or the model before starting an expensive computation.
+Use `.cpu()` for an explicit CPU run. These examples require a supported GPU.
+Inspect `output.device` to confirm where the model's output lives.
+
 ```dedekind
 fn main() {
     // Define a Neural Network

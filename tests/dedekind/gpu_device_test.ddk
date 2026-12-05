@@ -1,0 +1,60 @@
+pyimport io
+pyimport torch
+pyimport unittest.mock as mock
+
+fn require_gpu() {
+    try {
+        [1.0].gpu()
+    } catch error {
+        assert(isinstance(error, RuntimeError))
+        assert(str(error).find("no available CUDA, ROCm, or XPU device") >= 0)
+        assert(str(error).find(".cpu()") >= 0)
+        return 0
+    }
+    assert(False, ".gpu() must fail when no supported device is available")
+}
+
+fn main() {
+    expected_device = "cpu"
+    if torch.cuda.is_available() {
+        expected_device = "cuda"
+    } else {
+        xpu = getattr(torch, "xpu", None)
+        if xpu != None and xpu.is_available() {
+            expected_device = "xpu"
+        }
+    }
+    if expected_device == "cpu" {
+        return expected_device
+    }
+
+    input = [[1.0, 2.0], [3.0, 4.0]]
+    moved = input.gpu()
+    assert(moved.device.type == expected_device)
+    roundtrip = input.gpu().cpu().gpu()
+    assert(roundtrip.device.type == expected_device)
+    torch.testing.assert_close(roundtrip.cpu(), input)
+
+    lazy_model = Sequential([Dense(2)]).gpu()
+    output = lazy_model.forward(input)
+    assert(output.device.type == expected_device)
+    assert(lazy_model.built_layers[0].linear.weight.device == output.device)
+    return expected_device
+}
+
+without_xpu = mock.patch.object(torch, "xpu", None, create=True)(require_gpu)
+fn no_cuda() { return False }
+without_gpu = mock.patch.object(torch.cuda, "is_available", no_cuda)(without_xpu)
+without_gpu()
+
+stderr = io.StringIO()
+check = mock.patch("sys.stderr", stderr)(main)
+device_type = check()
+message = stderr.getvalue()
+if device_type == "cpu" {
+    assert(message == "")
+} else {
+    assert(len(message.splitlines()) == 1)
+    assert(message.find(device_type + ":") >= 0)
+    assert(message.find("warning") < 0)
+}

@@ -2,6 +2,16 @@
 
 Historical record of Dedekind releases. Most recent first.
 
+### What's New in v3.1.0 (Intel XPU and Explicit GPU Requirements)
+
+- **Intel GPU support.** `.gpu()` can select an Intel XPU device through an XPU-enabled PyTorch build. CUDA and ROCm retain priority when available.
+- **GPU requests fail early.** `.gpu()` raises a runtime error when PyTorch finds no available CUDA, ROCm, or XPU device. Use `.cpu()` for an explicit CPU run.
+- **Device diagnostics.** The first successful transfer to each GPU reports the backend, device ID, and GPU name on standard error. The check runs on the machine executing the program.
+- **Model placement and transfer order.** An explicit device move on a lazy `Sequential` model sets the device for layers built on the first forward pass. Chained `.gpu()` and `.cpu()` calls execute in the written order.
+- **Verification.** All 75 language tests passed on CPU and all 139 examples compiled. The device-placement and Softmax regression tests passed on the RTX 4080 SUPER. XPU and ROCm device selection were verified with simulated backends.
+
+---
+
 ### What's New in v3.0.9 (Stable Softmax and CUDA Execution)
 
 - **Stable classification gradients.** `softmax` and the Softmax activation in `Dense` preserve small gradients for high-confidence predictions. `softmax` also accepts integer inputs.
