@@ -1,6 +1,6 @@
 # Dedekind
 
-[![PyPI - Version](https://img.shields.io/pypi/v/dedekind)](https://pypi.org/project/dedekind/) ![License](https://img.shields.io/badge/License-Apache_2.0-green) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
+[PyPI package](https://pypi.org/project/dedekind/) · ![License](https://img.shields.io/badge/License-Apache_2.0-green) ![Python](https://img.shields.io/badge/Python-3.10%2B-blue) ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
 **A programming language for scientific computing.** Write your simulator
 once in readable code with units — and get inverse problems, topology
