@@ -43,6 +43,16 @@ Constants like `N_A`, `R_gas`, `F_faraday` are available as **Quantity** with SI
 
 ## ML example
 
+For mutually exclusive classes, train with `cross_entropy(logits, target)`,
+where `target` contains one integer class index per example.
+Leave the final `Dense` layer's activation unset during training and call
+`softmax(logits)` to obtain probabilities for inference. Use
+`soft_target_cross_entropy(student_logits, teacher_logits)` for distillation
+with a fixed teacher. Both losses accept `dim` (default `-1`) and
+`reduction` (`"mean"`, `"sum"`, or `"none"`). They evaluate FP16 and
+BF16 logits in FP32 and retain that precision in the loss. Use
+`log_softmax(logits)` when you need log probabilities.
+
 ```dedekind
 fn main() {
     // Define a Neural Network

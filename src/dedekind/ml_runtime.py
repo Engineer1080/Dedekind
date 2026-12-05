@@ -809,6 +809,11 @@ class Quaternion:
     def __repr__(self):
         return f"({self.w} + {self.x}i + {self.y}j + {self.z}k)"
 
+class _DedekindSoftmax(nn.Softmax):
+    def forward(self, logits):
+        return _softmax_tensor(logits, self.dim)
+
+
 class DedekindDense(nn.Module):
     def __init__(self, in_features, out_features, activation=None):
         super().__init__()
@@ -819,7 +824,7 @@ class DedekindDense(nn.Module):
         elif activation == "sigmoid":
             self.activation = nn.Sigmoid()
         elif activation == "softmax":
-            self.activation = nn.Softmax(dim=-1)
+            self.activation = _DedekindSoftmax(dim=-1)
         elif activation == "tanh":
             self.activation = nn.Tanh()
         else:
@@ -868,7 +873,7 @@ class DedekindSequential(nn.Module):
             else:
                 built_layer = layer_item
             
-            self.built_layers.append(built_layer)
+            self.built_layers.append(built_layer.to(input_data.device))
             if hasattr(built_layer, 'linear'):
                 current_size = built_layer.linear.out_features
             elif isinstance(built_layer, nn.Linear):
@@ -907,15 +912,11 @@ class DedekindSequential(nn.Module):
         if x.dim() == 1:
             x = x.unsqueeze(0)
             
-        # Device management
-        device = "cpu"
-        params = list(self.parameters())
-        if params:
-            device = params[0].device
-        x = x.to(device)
-
         if not self.initialized:
             self._build(x)
+        params = list(self.parameters())
+        if params:
+            x = x.to(params[0].device)
             
         for layer in self.built_layers:
             x = layer(x)
@@ -1736,9 +1737,115 @@ def relu(data):
     data = _to_tensor(data)
     return torch.relu(data)
 
+def _softmax_logits(data):
+    logits = _to_tensor(data)
+    if not logits.is_floating_point() and not logits.is_complex():
+        return logits.to(torch.get_default_dtype())
+    return logits
+
+
+def _log_softmax(logits, dim):
+    if logits.ndim == 0 or logits.numel() == 0:
+        return torch.log_softmax(logits, dim=dim)
+
+    maximum, index = logits.max(dim=dim, keepdim=True)
+    shifted = logits - maximum
+    # Keep the largest logit's contribution separate so log1p retains small tails.
+    # Its gradient then comes only from the shifts of the other logits.
+    peak = torch.zeros_like(maximum).masked_fill(~maximum.isfinite(), float("nan"))
+    shifted = shifted.scatter(dim, index, peak)
+    tail = shifted.exp().scatter(dim, index, 0.0).sum(dim=dim, keepdim=True)
+    return shifted - tail.log1p()
+
+
+def _softmax_working_precision(logits):
+    if logits.dtype in (torch.float16, torch.bfloat16):
+        return logits.float()
+    return logits
+
+
+def _softmax_tensor(logits, dim):
+    return _log_softmax(_softmax_working_precision(logits), dim).exp().to(logits.dtype)
+
+
 def softmax(data, dim=-1):
-    data = _to_tensor(data)
-    return torch.softmax(data, dim=dim)
+    """Normalize logits along dim with stable gradients at high confidence."""
+    return _softmax_tensor(_softmax_logits(data), dim)
+
+
+def log_softmax(data, dim=-1):
+    """Return log probabilities along dim with stable normalization."""
+    logits = _softmax_logits(data)
+    return _log_softmax(_softmax_working_precision(logits), dim).to(logits.dtype)
+
+
+def _reduce_classification_loss(loss, reduction):
+    if reduction == "none":
+        return loss
+    if reduction == "sum":
+        return loss.sum()
+    if reduction == "mean":
+        return loss.mean()
+    raise ValueError("reduction must be 'none', 'sum', or 'mean'")
+
+
+def cross_entropy(logits, target, dim=-1, reduction="mean"):
+    """Compute cross-entropy from logits and integer class indices."""
+    logits = _softmax_logits(logits)
+    if logits.ndim == 0:
+        raise ValueError("logits must have a class axis")
+    dim = range(logits.ndim)[dim]
+    target = torch.as_tensor(target, device=logits.device)
+    if target.shape != logits.shape[:dim] + logits.shape[dim + 1:]:
+        raise ValueError("target must match the shape of logits with the class axis removed")
+    if target.dtype not in (torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64):
+        raise TypeError("target must contain integer class indices")
+    log_probs = _log_softmax(_softmax_working_precision(logits), dim)
+    loss = -log_probs.gather(dim, target.long().unsqueeze(dim)).squeeze(dim)
+    return _reduce_classification_loss(loss, reduction)
+
+
+class _SoftTargetCrossEntropy(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, student, teacher, dim):
+        ctx.save_for_backward(student, teacher)
+        ctx.dim = dim
+        teacher_probs = _log_softmax(teacher, dim).exp()
+        student_log_probs = _log_softmax(student, dim)
+        student_log_probs = student_log_probs.masked_fill(teacher_probs == 0, 0.0)
+        return -(teacher_probs * student_log_probs).sum(dim=dim)
+
+    @staticmethod
+    def backward(ctx, upstream):
+        student, teacher = ctx.saved_tensors
+        dim = ctx.dim
+        student_probs = _log_softmax(student, dim).exp()
+        teacher_probs = _log_softmax(teacher, dim).exp()
+
+        # Cancel a common shift in logit space, then compute q - p with expm1
+        # while the logit differences are small (Barron et al., arXiv:2610.31642).
+        delta = (student - teacher).masked_fill(student.isneginf() & teacher.isneginf(), 0.0)
+        anchor = teacher.argmax(dim=dim, keepdim=True)
+        delta = delta - delta.gather(dim, anchor)
+        near = delta.abs().amax(dim=dim, keepdim=True) < 0.5
+        small_delta = delta.masked_fill(~near, 0.0)
+        normalizer = (teacher_probs * small_delta.expm1()).sum(dim=dim, keepdim=True).log1p()
+        relative_change = (small_delta - normalizer).expm1()
+        difference = torch.where(near, teacher_probs * relative_change, student_probs - teacher_probs)
+        gradient = difference - student_probs * difference.sum(dim=dim, keepdim=True)
+        return upstream.unsqueeze(dim) * gradient, None, None
+
+
+def soft_target_cross_entropy(student_logits, teacher_logits, dim=-1, reduction="mean"):
+    """Compute distillation cross-entropy from student and fixed teacher logits."""
+    student = _softmax_logits(student_logits)
+    teacher = _softmax_logits(teacher_logits).detach()
+    if student.ndim == 0 or student.shape != teacher.shape or student.shape[dim] == 0:
+        raise ValueError("student and teacher logits must have matching shapes and a nonempty class axis")
+    loss = _SoftTargetCrossEntropy.apply(
+        _softmax_working_precision(student), _softmax_working_precision(teacher), dim
+    )
+    return _reduce_classification_loss(loss, reduction)
 
 def convolution(input, kernel, padding=0, stride=1):
     input = _to_tensor(input)

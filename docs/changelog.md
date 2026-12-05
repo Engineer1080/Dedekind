@@ -2,6 +2,14 @@
 
 Historical record of Dedekind releases. Most recent first.
 
+### What's New in v3.0.9 (Stable Softmax and CUDA Execution)
+
+- **Stable classification gradients.** `softmax` and the Softmax activation in `Dense` preserve small gradients for high-confidence predictions. `softmax` also accepts integer inputs.
+- **Logits-based losses.** Added `log_softmax`, `cross_entropy(logits, target)` for integer class labels, and `soft_target_cross_entropy(student_logits, teacher_logits)` for distillation. The distillation loss avoids cancellation for nearly equal logits and returns an exactly zero student gradient when they match. The numerical approach follows [Barron et al.](https://arxiv.org/abs/2610.31642).
+- **CUDA device placement.** Lazy `Sequential` models initialize their layers on the first input's device. CUDA inputs stay on the GPU during both eager and `.fast()` execution.
+- **Verification.** All 74 language tests passed on CPU and all 139 examples compiled. The new Softmax regression test and a compiled `.fast()` gradient check passed on an NVIDIA GeForce RTX 4080 SUPER with PyTorch 2.8 and CUDA 12.8.
+
+---
 
 ### What's New in v3.0.8 (Enhanced Reproducibility Auditing)
 

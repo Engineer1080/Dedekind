@@ -1,0 +1,73 @@
+pyimport torch
+
+fn top_probability(logits) {
+    return softmax(logits)[0]
+}
+
+fn confident_loss(logits) {
+    return cross_entropy(logits, 0)
+}
+
+fn check_softmax(batch) {
+    probabilities = softmax(batch)
+    assert(probabilities.device == batch.device)
+    assert(probabilities.dtype == batch.dtype)
+    torch.testing.assert_close(probabilities, torch.softmax(batch, dim=-1))
+    torch.testing.assert_close(softmax(batch, dim=0), torch.softmax(batch, dim=0))
+    torch.testing.assert_close(probabilities.sum(dim=-1), torch.ones_like(batch.select(1, 0)))
+    labels = [2, 1].to(device=batch.device)
+    class_first_loss = cross_entropy(batch.transpose(0, 1), labels, dim=0, reduction="none")
+    reference_loss = torch.nn.functional.cross_entropy(batch, labels, reduction="none")
+    torch.testing.assert_close(class_first_loss, reference_loss)
+
+    logits = [20.0, 0.0].to(batch).with_grad()
+    tail = torch.exp(-logits[0].detach())
+    opposite = [tail, -tail]
+    torch.testing.assert_close(grad(top_probability, logits), opposite, rtol=0.00001, atol=0.0)
+    torch.testing.assert_close(grad(confident_loss, logits), -opposite, rtol=0.00001, atol=0.0)
+    torch.testing.assert_close(confident_loss(logits), torch.log1p(tail), rtol=0.00001, atol=0.0)
+    half_loss = confident_loss(logits.half())
+    assert(half_loss.dtype == torch.float32)
+    torch.testing.assert_close(half_loss, torch.log1p(tail), rtol=0.00001, atol=0.0)
+
+    masked = [0.0, -torch.inf].to(batch).with_grad()
+    torch.testing.assert_close(grad(top_probability, masked), torch.zeros_like(masked))
+
+    model = Sequential([Dense(3, activation="softmax")])
+    output = model.forward(batch)
+    assert(output.device == batch.device)
+    assert(model.built_layers[0].linear.weight.device == batch.device)
+    torch.testing.assert_close(output.sum(dim=-1), torch.ones_like(batch.select(1, 0)))
+
+    fn dense_top_probability(z) {
+        return model.built_layers[0].activation(z)[0]
+    }
+    torch.testing.assert_close(grad(dense_top_probability, logits), opposite, rtol=0.00001, atol=0.0)
+}
+
+fn check_distillation(teacher) {
+    fn loss_fn(student) {
+        return soft_target_cross_entropy(student, teacher)
+    }
+
+    identical = teacher.clone().with_grad()
+    residual = grad(loss_fn, identical)
+    torch.testing.assert_close(residual, torch.zeros_like(residual), rtol=0.0, atol=0.0)
+
+    student = (teacher + [-0.0000001, 0.0000001, 0.0].to(teacher)).with_grad()
+    gradient = grad(loss_fn, student)
+    reference = (torch.softmax(student.double(), dim=-1) - torch.softmax(teacher.double(), dim=-1)).float()
+    torch.testing.assert_close(gradient, reference, rtol=0.00001, atol=0.0)
+}
+
+torch.testing.assert_close(softmax([1, 2, 3]), softmax([1.0, 2.0, 3.0]))
+batch = [[1000.0, 1001.0, 1002.0], [-1001.0, -1000.0, -1002.0]]
+teacher = [2.0, 1.0, 0.0]
+check_softmax(batch)
+check_distillation(teacher)
+if torch.cuda.is_available() {
+    cuda_batch = batch.gpu()
+    assert(cuda_batch.is_cuda)
+    check_softmax(cuda_batch)
+    check_distillation(teacher.gpu())
+}

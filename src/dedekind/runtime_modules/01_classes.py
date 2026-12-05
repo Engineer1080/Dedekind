@@ -566,6 +566,11 @@ class Quaternion:
     def __repr__(self):
         return f"({self.w} + {self.x}i + {self.y}j + {self.z}k)"
 
+class _DedekindSoftmax(nn.Softmax):
+    def forward(self, logits):
+        return _softmax_tensor(logits, self.dim)
+
+
 class DedekindDense(nn.Module):
     def __init__(self, in_features, out_features, activation=None):
         super().__init__()
@@ -576,7 +581,7 @@ class DedekindDense(nn.Module):
         elif activation == "sigmoid":
             self.activation = nn.Sigmoid()
         elif activation == "softmax":
-            self.activation = nn.Softmax(dim=-1)
+            self.activation = _DedekindSoftmax(dim=-1)
         elif activation == "tanh":
             self.activation = nn.Tanh()
         else:
@@ -625,7 +630,7 @@ class DedekindSequential(nn.Module):
             else:
                 built_layer = layer_item
             
-            self.built_layers.append(built_layer)
+            self.built_layers.append(built_layer.to(input_data.device))
             if hasattr(built_layer, 'linear'):
                 current_size = built_layer.linear.out_features
             elif isinstance(built_layer, nn.Linear):
@@ -664,15 +669,11 @@ class DedekindSequential(nn.Module):
         if x.dim() == 1:
             x = x.unsqueeze(0)
             
-        # Device management
-        device = "cpu"
-        params = list(self.parameters())
-        if params:
-            device = params[0].device
-        x = x.to(device)
-
         if not self.initialized:
             self._build(x)
+        params = list(self.parameters())
+        if params:
+            x = x.to(params[0].device)
             
         for layer in self.built_layers:
             x = layer(x)
