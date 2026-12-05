@@ -1756,6 +1756,103 @@ def cross(a, b):
         raise ValueError("cross: a and b must have length 3.")
     return torch.linalg.cross(a_t, b_t)
 
+def _ozaki_normalize(matrix, dim):
+    """Scale each row or column by its largest power-of-two exponent."""
+    fractions, exponents = torch.frexp(matrix)
+    _, scale = torch.frexp(matrix.abs().amax(dim=dim, keepdim=True))
+    offsets = (exponents - scale).masked_fill(fractions == 0, 0)
+    spread = int(-offsets.amin().item())
+    return torch.ldexp(fractions, offsets), scale, spread
+
+
+def _ozaki_slices(normalized, spread, dtype, bits):
+    import math
+
+    precision = 53
+    if dtype.is_floating_point:
+        _, exponent = math.frexp(torch.finfo(dtype).eps)
+        precision = 2 - exponent
+    count = (precision + spread + bits - 1) // bits
+    base = 1 << bits
+    slices = []
+    for _ in range(count):
+        shifted = normalized * base
+        digit = shifted.trunc()
+        slices.append(digit.float())
+        normalized = shifted - digit
+    return slices
+
+
+class _OzakiMatmul(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, left, right):
+        ctx.save_for_backward(left, right)
+        k = left.shape[1]
+        # Each digit product and every partial sum fit the FP32 significand.
+        # An eight-bit cap also makes the digits exactly representable in BF16.
+        bits = _builtin_min(8, (24 - (_builtin_max(k, 1) - 1).bit_length()) // 2)
+        a = left.double()
+        b = right.double()
+        if not a.numel() or not b.numel() or bits < 1:
+            return torch.mm(a, b)
+        if not (a.isfinite().all() & b.isfinite().all()).item():
+            return torch.mm(a, b)
+
+        a_normalized, a_scale, a_spread = _ozaki_normalize(a, dim=1)
+        b_normalized, b_scale, b_spread = _ozaki_normalize(b, dim=0)
+        output_scale = a_scale + b_scale
+        # Bound the number of slices and keep power-of-two rescaling in range.
+        if _builtin_max(a_spread, b_spread) > 128 or output_scale.abs().amax().item() > 1022:
+            return torch.mm(a, b)
+        a_slices = _ozaki_slices(a_normalized, a_spread, left.dtype, bits)
+        b_slices = _ozaki_slices(b_normalized, b_spread, right.dtype, bits)
+
+        total = a.new_zeros((a.shape[0], b.shape[1]))
+        correction = torch.zeros_like(total)
+        with torch.autocast(device_type=a.device.type, enabled=False):
+            for order in range(len(a_slices) + len(b_slices) - 1):
+                start = _builtin_max(0, order - len(b_slices) + 1)
+                stop = _builtin_min(len(a_slices), order + 1)
+                # Products with the same scale are integers and sum exactly in FP64.
+                group = torch.mm(a_slices[start], b_slices[order - start]).double()
+                for i in range(start + 1, stop):
+                    group.add_(torch.mm(a_slices[i], b_slices[order - i]))
+                term = group * (2.0 ** (-bits * (order + 2)))
+                # Neumaier summation retains small terms even if large terms cancel.
+                updated = total + term
+                correction += torch.where(
+                    total.abs() >= term.abs(), (total - updated) + term, (term - updated) + total
+                )
+                total = updated
+        return torch.ldexp(total + correction, output_scale)
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        left, right = ctx.saved_tensors
+        grad_left = grad_right = None
+        if ctx.needs_input_grad[0]:
+            grad_left = torch.mm(grad_output, right.double().transpose(0, 1)).to(left.dtype)
+        if ctx.needs_input_grad[1]:
+            grad_right = torch.mm(left.double().transpose(0, 1), grad_output).to(right.dtype)
+        return grad_left, grad_right
+
+
+def ozaki_matmul(left, right):
+    """Multiply dense real matrices with Ozaki I splitting and return FP64."""
+    left = _to_tensor(left)
+    right = _to_tensor(right)
+    for matrix in (left, right):
+        if not isinstance(matrix, torch.Tensor) or matrix.ndim != 2 or matrix.layout != torch.strided:
+            raise TypeError("ozaki_matmul expects two dense two-dimensional matrices")
+        if matrix.is_complex() or matrix.is_quantized:
+            raise TypeError("ozaki_matmul requires real, non-quantized matrices")
+    if left.device != right.device:
+        raise ValueError("ozaki_matmul requires both matrices on the same device")
+    if left.shape[1] != right.shape[0]:
+        raise ValueError("ozaki_matmul requires matching inner dimensions")
+    return _OzakiMatmul.apply(left, right)
+
+
 # --- Standard Library: Machine Learning ---
 
 def relu(data):

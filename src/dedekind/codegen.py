@@ -13,7 +13,7 @@ _TORCH_MEMBER_NAMES = frozenset({'gpu', 'cpu', 'single'})
 _RUNTIME_BUILTIN_NAMES = frozenset({
     'Quantity', 'Quaternion', 'Dense', 'Sequential', 'compile_model',
     'DedekindCut', 'DedekindIdeal', 'DedekindRingZ',
-    'random_vector', 'random_matrix', 'transpose', 'inverse', 'dot_product', 'cross',
+    'random_vector', 'random_matrix', 'transpose', 'inverse', 'dot_product', 'cross', 'ozaki_matmul',
     'log_softmax', 'cross_entropy', 'soft_target_cross_entropy',
     'relu', 'softmax', 'convolution', 'pooling', 'fft', 'ifft', 'fftfreq', 'diff', 'cumsum', 'clip', 'shuffle', 'linspace', 'logspace', 'arange', 'arithmetic', 'geometric', 'sequence',
     'ode_solve', 'lagrange_ode_rhs', 'hamilton_ode_rhs', 'lotka_volterra', 'chemical_equilibrium',

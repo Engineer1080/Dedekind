@@ -2,6 +2,14 @@
 
 Historical record of Dedekind releases. Most recent first.
 
+### What's New in v3.1.1 (Ozaki Matrix Multiplication)
+
+- **Explicit Ozaki I multiplication.** `ozaki_matmul(A, B)` accepts dense real matrices on the same device and returns an FP64 tensor. It combines FP32 partial products with compensated FP64 summation and supports autograd through the usual matrix-product derivatives.
+- **Numerical scope.** The function uses ordinary FP64 multiplication for non-finite inputs, very wide exponent ranges, or inner dimensions beyond the exact FP32 digit-product bound. On the RTX 4080 SUPER, the median time for two 1024 × 1024 FP64 matrices was 17.2 ms with Ozaki and 3.6 ms with standard FP64 multiplication.
+- **Verification.** All 76 language tests passed on CPU and all 139 examples compiled. The new Ozaki regression test passed on CUDA. Additional checks covered exact rational references, cancellation, and first- and second-order gradients.
+
+---
+
 ### What's New in v3.1.0 (Intel XPU and Explicit GPU Requirements)
 
 - **Intel GPU support.** `.gpu()` can select an Intel XPU device through an XPU-enabled PyTorch build. CUDA and ROCm retain priority when available.

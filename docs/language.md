@@ -96,6 +96,26 @@ main()
 ```
 
 
+## Ozaki matrix multiplication
+
+`ozaki_matmul(A, B)` multiplies two dense, real, two-dimensional matrices
+on the same device and returns an FP64 tensor. It uses [Ozaki I splitting](https://pmc.ncbi.nlm.nih.gov/articles/PMC7295351/),
+FP32 partial products, and compensated FP64 summation. It supports
+autograd through the usual matrix-product derivatives.
+
+```dedekind
+A = [[1, 2, 3], [4, 5, 6]]
+B = [[7, 8], [9, 10], [11, 12]]
+print(ozaki_matmul(A, B))
+```
+
+The function works with the values already stored in the input tensors.
+Use FP64 inputs when the original data needs FP64 precision. The function
+uses ordinary FP64 multiplication for non-finite inputs, very wide
+exponent ranges, or inner dimensions too large for exact FP32 digit
+products. Its result has FP64 storage with no guarantee of correct rounding
+or a speedup over `A @ B`.
+
 ## Architecture
 
 The project consists of two main parts:
